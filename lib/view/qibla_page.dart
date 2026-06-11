@@ -30,14 +30,39 @@ class _QiblaPageState extends State<QiblaPage> {
   }
 
   Future<void> _checkLocationStatus() async {
-    final locationStatus = await FlutterQiblah.checkLocationStatus();
-    if (locationStatus.enabled &&
-        locationStatus.status == LocationPermission.denied) {
-      await FlutterQiblah.requestPermissions();
-      final finalStatus = await FlutterQiblah.checkLocationStatus();
-      _locationStreamController.sink.add(finalStatus);
-    } else {
-      _locationStreamController.sink.add(locationStatus);
+    try {
+      // First check if location services (GPS) are enabled
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        _locationStreamController.sink.add(
+          LocationStatus(false, LocationPermission.denied),
+        );
+        return;
+      }
+
+      // Check current permission status
+      var permission = await Geolocator.checkPermission();
+
+      if (permission == LocationPermission.denied) {
+        // Request permission
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        // Open app settings so user can manually enable
+        _locationStreamController.sink.add(
+          LocationStatus(true, LocationPermission.deniedForever),
+        );
+        return;
+      }
+
+      _locationStreamController.sink.add(
+        LocationStatus(serviceEnabled, permission),
+      );
+    } catch (e) {
+      _locationStreamController.sink.add(
+        LocationStatus(false, LocationPermission.denied),
+      );
     }
   }
 
@@ -70,14 +95,38 @@ class _QiblaPageState extends State<QiblaPage> {
                     case LocationPermission.whileInUse:
                       return QiblahCompass(primary: darkBrown, gold: goldColor);
                     case LocationPermission.denied:
-                      return _buildPermissionError("Akses lokasi ditolak", "Aplikasi memerlukan izin lokasi untuk menentukan arah kiblat.");
+                      return _buildPermissionError(
+                        "Akses lokasi ditolak",
+                        "Aplikasi memerlukan izin lokasi untuk menentukan arah kiblat.",
+                        onRetry: _checkLocationStatus,
+                      );
                     case LocationPermission.deniedForever:
-                      return _buildPermissionError("Akses lokasi ditolak permanen", "Silakan aktifkan izin lokasi di pengaturan aplikasi.");
+                      return _buildPermissionError(
+                        "Akses lokasi ditolak permanen",
+                        "Silakan aktifkan izin lokasi di pengaturan aplikasi.",
+                        onRetry: () async {
+                          await Geolocator.openAppSettings();
+                          // Re-check after returning from settings
+                          await Future.delayed(const Duration(seconds: 1));
+                          _checkLocationStatus();
+                        },
+                        buttonText: "Buka Pengaturan",
+                      );
                     default:
-                      return const Center(child: Text("Status lokasi tidak diketahui"));
+                      return const Center(child: Text("Status lokasi tidak diketahui", style: TextStyle(color: Colors.white70)));
                   }
                 } else {
-                  return _buildPermissionError("Layanan Lokasi Mati", "Pastikan GPS Anda aktif untuk menggunakan fitur ini.");
+                  return _buildPermissionError(
+                    "Layanan Lokasi Mati",
+                    "Pastikan GPS Anda aktif untuk menggunakan fitur ini.",
+                    onRetry: () async {
+                      await Geolocator.openLocationSettings();
+                      // Re-check after returning from settings
+                      await Future.delayed(const Duration(seconds: 1));
+                      _checkLocationStatus();
+                    },
+                    buttonText: "Aktifkan GPS",
+                  );
                 }
               },
             ),
@@ -156,7 +205,7 @@ class _QiblaPageState extends State<QiblaPage> {
     );
   }
 
-  Widget _buildPermissionError(String title, String desc) {
+  Widget _buildPermissionError(String title, String desc, {Function()? onRetry, String buttonText = "Coba Lagi"}) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 40),
@@ -166,10 +215,10 @@ class _QiblaPageState extends State<QiblaPage> {
             Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: Colors.grey[100],
+                color: const Color(0xFF2C1F10),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.location_off_rounded, size: 64, color: Colors.grey),
+              child: const Icon(Icons.location_off_rounded, size: 64, color: Color(0xFFC9A96E)),
             ),
             const SizedBox(height: 32),
             Text(
@@ -178,7 +227,7 @@ class _QiblaPageState extends State<QiblaPage> {
               style: GoogleFonts.poppins(
                 fontSize: 22,
                 fontWeight: FontWeight.bold,
-                color: const Color(0xFF333333),
+                color: Colors.white,
               ),
             ),
             const SizedBox(height: 12),
@@ -186,7 +235,7 @@ class _QiblaPageState extends State<QiblaPage> {
               desc,
               textAlign: TextAlign.center,
               style: GoogleFonts.poppins(
-                color: Colors.grey[600],
+                color: Colors.white60,
                 fontSize: 14,
                 height: 1.5,
               ),
@@ -195,16 +244,16 @@ class _QiblaPageState extends State<QiblaPage> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: _checkLocationStatus,
+                onPressed: onRetry ?? _checkLocationStatus,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1A1208),
-                  foregroundColor: Colors.white,
+                  backgroundColor: const Color(0xFFC9A96E),
+                  foregroundColor: const Color(0xFF1A1208),
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   elevation: 0,
                 ),
                 child: Text(
-                  "Coba Lagi",
+                  buttonText,
                   style: GoogleFonts.poppins(
                     fontWeight: FontWeight.bold,
                     fontSize: 15,
